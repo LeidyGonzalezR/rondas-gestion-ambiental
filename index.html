@@ -134,6 +134,68 @@ $('export').onclick=async()=>{
   ws=wb.addWorksheet('Por ítem mensual');setup(ws,'CUMPLIMIENTO MENSUAL POR ÍTEM Y SERVICIO','Cada fila corresponde a un ítem dentro de un mes. Sin C o NC se presenta como Sin datos.',12);ws.columns=[{width:14},{width:25},{width:26},{width:7},{width:72},...services.map(()=>({width:22})),{width:18}];ws.addRow([]);header(ws.addRow(['Mes','Categoría','Subcategoría','N°','Ítem evaluado',...services,'% Global']));const monthsItems=[...new Set(valid.map(x=>x.month))].filter(Boolean).sort();monthsItems.forEach(m=>{flat.forEach((f,i)=>{const vals=services.map(s=>{let rows=valid.filter(x=>x.month===m&&x.itemNo===i+1&&x.service===s),C=0,NC=0;rows.forEach(x=>{if(x.result==='C')C++;if(x.result==='NC')NC++});return pctValue(C,NC)});let allRows=valid.filter(x=>x.month===m&&x.itemNo===i+1),C=0,NC=0;allRows.forEach(x=>{if(x.result==='C')C++;if(x.result==='NC')NC++});let r=ws.addRow([m,f.area,f.category,i+1,f.item,...vals,pctValue(C,NC)]);for(let c=6;c<=12;c++)pctCell(r.getCell(c),r.getCell(c).value)})});body(ws,5,ws.rowCount);ws.autoFilter={from:'A4',to:'L'+ws.rowCount};ws.views=[{showGridLines:false,state:'frozen',xSplit:5,ySplit:4}];
   // mensual subdivisión
   ws=wb.addWorksheet('Mensual subdivisión');setup(ws,'EVOLUCIÓN MENSUAL POR SUBDIVISIÓN','Consolidado por mes, servicio y subdivisión.',9);ws.columns=[{width:14},{width:34},{width:26},{width:9},{width:9},{width:9},{width:9},{width:18},{width:18}];ws.addRow([]);header(ws.addRow(['Mes','Servicio','Subdivisión','C','NC','NO','NA','Evaluados C+NC','% Cumplimiento']));byMonthSubdivision.forEach(x=>{let r=ws.addRow([x.month,x.service,x.subdivision,x.C,x.NC,x.NO,x.NA,x.valid,x.pct]);pctCell(r.getCell(9),x.pct)});body(ws,5,ws.rowCount);ws.autoFilter={from:'A4',to:'I'+ws.rowCount};const subMonthLabels=[...new Set(byMonthSubdivision.map(x=>x.month))].filter(Boolean).sort(),subNames=['GENERAL','PERSONAL ASISTENCIAL','SERVICIOS GENERALES'],subSeriesMonthly=subNames.map((sub,i)=>({name:sub,color:[BLUE2,GREEN,'ED7D31'][i],values:subMonthLabels.map(m=>{let rows=byMonthSubdivision.filter(x=>x.month===m&&x.subdivision===sub),C=rows.reduce((n,x)=>n+x.C,0),NC=rows.reduce((n,x)=>n+x.NC,0);return pctValue(C,NC)})}));if(subMonthLabels.length){let img=makeChart('column',subMonthLabels,subSeriesMonthly,'Cumplimiento mensual por subdivisión',{width:1050,height:500,bottom:92});addImage(ws,img,{tl:{col:10,row:3},ext:{width:880,height:410}})}
+  // Gráficas circulares mensuales: se usan los mismos conteos de la exportación.
+  // C y NC son las únicas respuestas que intervienen en el indicador.
+  function donutPanel(title,records,labelFor){
+   const columns=Math.min(3,Math.max(1,records.length)),tileW=300,tileH=226,width=columns*tileW,height=82+Math.ceil(records.length/columns)*tileH;
+   const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;
+   const c=canvas.getContext('2d'),good='#70AD47',bad='#C00000',empty='#D9E1E8';
+   c.fillStyle='#FFFFFF';c.fillRect(0,0,width,height);
+   c.fillStyle='#17365D';c.font='bold 17px Segoe UI, Arial';c.textAlign='center';c.fillText(title,width/2,23,width-24);
+   c.font='12px Segoe UI, Arial';c.textAlign='left';
+   const legend=[{color:good,text:'Cumple'},{color:bad,text:'No cumple'},{color:empty,text:'Sin datos'}];
+   const legendWidth=legend.reduce((n,z)=>n+25+c.measureText(z.text).width,0);
+   let lx=(width-legendWidth)/2;
+   legend.forEach(z=>{c.fillStyle=z.color;c.fillRect(lx,39,11,11);c.fillStyle='#334E60';c.fillText(z.text,lx+15,49);lx+=25+c.measureText(z.text).width});
+   c.textAlign='center';c.fillStyle='#536B79';c.fillText('NO y NA excluidos del cálculo',width/2,68);
+   function wrapLabel(text,maxWidth){
+    const lines=[];let line='';
+    String(text).split(/\s+/).forEach(word=>{let next=line?line+' '+word:word;if(line&&c.measureText(next).width>maxWidth){lines.push(line);line=word}else line=next});
+    if(line)lines.push(line);return lines;
+   }
+   records.forEach((z,i)=>{
+    const x=(i%columns)*tileW,y=82+Math.floor(i/columns)*tileH,cx=x+tileW/2,cy=y+112;
+    c.strokeStyle='#D9E1E8';c.lineWidth=1;c.strokeRect(x+5,y+4,tileW-10,tileH-8);
+    c.fillStyle='#17365D';c.textAlign='center';c.font='bold 13px Segoe UI, Arial';
+    let labelLines=wrapLabel(labelFor(z),tileW-24);if(labelLines.length>3)labelLines=labelLines.slice(0,2).concat(labelLines.slice(2).join(' '));
+    labelLines.forEach((line,j)=>c.fillText(line,cx,y+19+j*15,tileW-24));
+    c.lineWidth=25;c.strokeStyle=z.pct==null?empty:z.pct===1?good:bad;
+    c.beginPath();c.arc(cx,cy,45,0,Math.PI*2);c.stroke();
+    if(z.pct!=null&&z.pct>0&&z.pct<1){c.strokeStyle=good;c.beginPath();c.arc(cx,cy,45,-Math.PI/2,-Math.PI/2+Math.PI*2*z.pct);c.stroke()}
+    c.fillStyle='#17365D';c.font='bold 19px Segoe UI, Arial';c.fillText(z.pct==null?'Sin datos':(z.pct*100).toFixed(1)+'%',cx,cy+6);
+    c.fillStyle='#334E60';c.font='12px Segoe UI, Arial';c.fillText(z.pct==null?'Sin criterios evaluados':'NC: '+((1-z.pct)*100).toFixed(1)+'%',cx,y+182);
+    c.fillText('C: '+z.C+'   NC: '+z.NC+'   NO: '+z.NO+'   NA: '+z.NA,cx,y+201);
+   });
+   return {data:canvas.toDataURL('image/png'),width,height};
+  }
+  function addDonutGroups(sheet,rows,groupKeys,labelFor,startCol,startRow){
+   const groups=new Map();
+   rows.forEach(z=>{const key=JSON.stringify(groupKeys.map(k=>z[k]));if(!groups.has(key))groups.set(key,[]);groups.get(key).push(z)});
+   let position=startRow;
+   // Con las alturas normales de Excel (15 pt), 18 px por fila es una
+   // estimación conservadora; el margen adicional evita superposiciones.
+   groups.forEach((records,key)=>{let title=JSON.parse(key).join(' · ');
+    const chart=donutPanel(title,records,labelFor);
+    addImage(sheet,chart.data,{tl:{col:startCol,row:position},ext:{width:chart.width,height:chart.height}});
+    position+=Math.ceil(chart.height/18)+3;
+   });
+  }
+  // La hoja de categorías existente conserva su tabla y gráfica institucional.
+  // GENERAL es la denominación ya aprobada para DEL SERVICIO.
+  const monthlyServiceSheet=wb.getWorksheet('Mensual por servicio');
+  addDonutGroups(monthlyServiceSheet,byMonthService,['month'],z=>z.service,10,28);
+  addDonutGroups(ws,byMonthSubdivision,['month','service'],z=>z.subdivision,10,28);
+  // Subcategoría: el nombre por sí solo no identifica la categoría, porque
+  // Limpieza y desinfección existe tanto en asistencial como en generales.
+  const byMonthSubcategory=aggregate(['month','service','subdivision','category'])
+   .sort((a,b)=>a.month.localeCompare(b.month)||a.service.localeCompare(b.service)||a.subdivision.localeCompare(b.subdivision)||a.category.localeCompare(b.category));
+  ws=wb.addWorksheet('Mensual subcategoría');
+  setup(ws,'CUMPLIMIENTO MENSUAL POR SUBCATEGORÍA','Por mes, servicio, categoría y subcategoría. C / (C + NC); NO y NA excluidos.',10);
+  ws.columns=[{width:14},{width:34},{width:27},{width:34},{width:9},{width:9},{width:9},{width:9},{width:18},{width:18}];
+  ws.addRow([]);header(ws.addRow(['Mes','Servicio','Categoría','Subcategoría','C','NC','NO','NA','Evaluados C+NC','% Cumplimiento']));
+  byMonthSubcategory.forEach(z=>{const row=ws.addRow([z.month,z.service,z.subdivision,z.category,z.C,z.NC,z.NO,z.NA,z.valid,z.pct]);pctCell(row.getCell(10),z.pct)});
+  body(ws,5,ws.rowCount);ws.autoFilter={from:'A4',to:'J'+ws.rowCount};
+  addDonutGroups(ws,byMonthSubcategory,['month','service'],z=>z.subdivision+' / '+z.category,11,4);
   wb.worksheets.forEach(sh=>{sh.pageSetup=Object.assign({orientation:'landscape',fitToPage:true,fitToWidth:1,fitToHeight:0},sh.pageSetup||{})});
   let buffer=await wb.xlsx.writeBuffer(),blob=new Blob([buffer],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=`Informe_Profesional_Rondas_Gestion_Ambiental_${new Date().toISOString().slice(0,10)}.xlsx`;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1500);toast('Informe Excel profesional generado con datos centralizados y gráficas visibles.')
  }catch(e){console.error(e);showWarning('No se pudo generar el Excel: '+e.message,true);toast('Error al generar Excel: '+e.message)}finally{button.disabled=false;button.textContent=oldText}
